@@ -1,4 +1,10 @@
-# Atlas Layer
+# Layer
+
+The Layer in development is the media-files app in [`layer/`](layer/). Further changes go there: `layer/gfl.py`, `layer/qml/Main.qml`, and the icons, pins, and covers beside them. The window title and the top-left label are Layer. The left rail is Games, Films, Audio, Linux, and Logic. Logic holds the Reasoning UI. Emulator launchers sit at the bottom of the Linux page. Wheel scrolling is the faster handler already in `layer/qml/Main.qml`.
+
+The files at the repository root are the previous gamified office overlay. They stay. They are not the current Layer.
+
+## Previous office overlay (Atlas Layer)
 
 Atlas Layer is a desktop overlay from Atla's Creation division. It keeps the machine productive, clean, and earning. It is one window with three independent parts. Each one has a switch in Settings, and each one can be turned off.
 
