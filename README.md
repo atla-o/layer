@@ -230,6 +230,26 @@ Files are read in name order, then array order. Every entry is appended to that 
 
 Cursor desks are read the same way from the agent conversation API while that desk is open (and on the slower poll for every Cursor desk). The local Atlas window is read from its jsonl log. `relay-webhook` remains the fallback for a bot with no history file and no conversation API: Layer still posts `desk`, `id`, and the full `text`, and inbox replies with `in_reply_to` thread under that message. `local-ollama` and `echo` only exist inside Layer.
 
+### Mirror chats
+
+Settings has a Mirror chats switch. It is off until you turn it on. Turning it on does not change the office inbox or the native readers.
+
+- **Native.** `cursor-agents` is read from the Cursor conversation API. `local-window` is read from its jsonl log. Layer does not ask those desks to relay.
+- **Relay.** Each `relay-webhook` desk is sent one setup note with the intake URL, the desk id, and a bearer token. Turning the switch off sends a stop note. `local-ollama` and `echo` have no outside chat, so they are skipped.
+- **Intake.** `POST http://127.0.0.1:47332/inbox` on this computer only. The header is `Authorization: Bearer <token>`. The token is created in `~/.config/atlas-layer/mirror-token` and is not written into `config.json`. While the switch is off, the intake ignores posts. The office-inbox directory still accepts files either way.
+
+```json
+{
+  "bot": "atlas",
+  "role": "user",
+  "text": "What is on the board?",
+  "in_reply_to": "",
+  "via": "Grok Bot chat"
+}
+```
+
+`bot` is the desk id. `role` is `user` or `assistant`. `text` is the full line. A line already stored on that desk, including one typed in Layer, is kept once. The speech cloud labels the line with `via`. A missing `via` is shown as `Grok Bot chat`.
+
 ### relay-webhook
 
 Used for Atlas and every other cloud desk that has no native transcript. One URL, one auth header. The desk id is the route.

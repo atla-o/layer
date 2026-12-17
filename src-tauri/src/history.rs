@@ -114,6 +114,7 @@ pub fn mirror_lines(
             read: line.role != "assistant" || assistant_read,
             in_reply_to: None,
             remote_id: Some(line.remote_id.clone()),
+            via: Some("Cursor".into()),
         };
         messages.push(message.clone());
         added.push(message);

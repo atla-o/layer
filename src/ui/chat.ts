@@ -264,6 +264,12 @@ export class ChatPanel {
       const bubble = document.createElement("article");
       bubble.className = depth > 0 ? `bubble thread ${message.role}` : `bubble ${message.role}`;
       bubble.textContent = message.text;
+      if (message.via) {
+        const via = document.createElement("span");
+        via.className = "via";
+        via.textContent = `via ${message.via}`;
+        bubble.append(via);
+      }
       const time = document.createElement("time");
       time.dateTime = message.ts;
       time.textContent = clock(message.ts);

@@ -88,6 +88,7 @@ const defaultFeatures = (): FeatureFlags => ({
   office: true,
   filter: false,
   sharedCompute: false,
+  mirrorChats: false,
 });
 
 function serviceReport(feature: "filter" | "sharedCompute", enabled: boolean): ServiceReport {

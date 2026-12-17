@@ -119,6 +119,9 @@ pub struct StoredMessage {
     pub in_reply_to: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub remote_id: Option<String>,
+    /// Where a mirrored line came from, such as "Grok Bot chat". Absent on lines typed here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub via: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

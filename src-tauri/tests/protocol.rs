@@ -414,6 +414,7 @@ fn history_links_a_remote_transcript_without_duplicating() {
             read: true,
             in_reply_to: None,
             remote_id: None,
+            via: None,
         },
     )
     .unwrap();
@@ -427,6 +428,7 @@ fn history_links_a_remote_transcript_without_duplicating() {
             read: false,
             in_reply_to: Some("m-user".into()),
             remote_id: None,
+            via: None,
         },
     )
     .unwrap();
@@ -659,6 +661,7 @@ fn history_round_trip_marks_unread() {
         read: false,
         in_reply_to: None,
         remote_id: None,
+        via: None,
     };
     atla_office::history::append(&path, &message).unwrap();
     assert!(atla_office::history::has_unread(&path));

@@ -200,28 +200,30 @@ pub fn read_live_mirrors(dir: &Path) -> Vec<LiveLine> {
             .map(str::trim)
             .filter(|text| !text.is_empty())
             .map(str::to_string)
-            .or_else(|| {
-                name.split_once('-')
-                    .map(|(bot, _)| bot.to_string())
-            });
+            .or_else(|| name.split_once('-').map(|(bot, _)| bot.to_string()));
         let Some(bot_key) = bot else { continue };
         if let Some(messages) = value.get("messages").and_then(|item| item.as_array()) {
             for (index, item) in messages.iter().enumerate() {
-                if let Some(message) = live_message(item, name, index) {
+                if let Some(message) = live_message(item, name, index, "Grok Bot chat") {
                     lines.push(LiveLine {
                         bot_key: bot_key.clone(),
                         message,
                     });
                 }
             }
-        } else if let Some(message) = live_message(&value, name, 0) {
+        } else if let Some(message) = live_message(&value, name, 0, "Grok Bot chat") {
             lines.push(LiveLine { bot_key, message });
         }
     }
     lines
 }
 
-fn live_message(value: &Value, file: &str, index: usize) -> Option<crate::model::StoredMessage> {
+fn live_message(
+    value: &Value,
+    file: &str,
+    index: usize,
+    default_via: &str,
+) -> Option<crate::model::StoredMessage> {
     let text = value
         .get("text")
         .and_then(|item| item.as_str())
@@ -258,6 +260,13 @@ fn live_message(value: &Value, file: &str, index: usize) -> Option<crate::model:
             .filter(|id| !id.is_empty())
             .map(str::to_string),
         remote_id: None,
+        via: value
+            .get("via")
+            .and_then(|item| item.as_str())
+            .map(str::trim)
+            .filter(|via| !via.is_empty())
+            .map(str::to_string)
+            .or_else(|| Some(default_via.to_string())),
     })
 }
 
@@ -270,7 +279,7 @@ pub fn read_window_log(path: &Path) -> Vec<crate::model::StoredMessage> {
         .enumerate()
         .filter_map(|(index, line)| {
             let value = serde_json::from_str::<Value>(line.trim()).ok()?;
-            live_message(&value, "window", index)
+            live_message(&value, "window", index, "Local window")
         })
         .collect()
 }
@@ -334,13 +343,23 @@ mod tests {
             r#"{"text":"first file","id":"a1","role":"user"}"#,
         )
         .unwrap();
-        fs::write(dir.join("one.json"), r#"{"bot":"atlas","text":"archived later"}"#).unwrap();
+        fs::write(
+            dir.join("one.json"),
+            r#"{"bot":"atlas","text":"archived later"}"#,
+        )
+        .unwrap();
         let lines = read_live_mirrors(&dir);
-        let texts: Vec<_> = lines.iter().map(|line| line.message.text.as_str()).collect();
+        let texts: Vec<_> = lines
+            .iter()
+            .map(|line| line.message.text.as_str())
+            .collect();
         assert_eq!(texts, ["first file", "second file", "still second"]);
         assert_eq!(lines[1].message.id, "b1");
         assert_eq!(lines[2].message.in_reply_to.as_deref(), Some("b1"));
-        assert!(lines.iter().all(|line| line.bot_key.eq_ignore_ascii_case("atlas")));
+        assert!(lines
+            .iter()
+            .all(|line| line.bot_key.eq_ignore_ascii_case("atlas")));
+        assert_eq!(lines[0].message.via.as_deref(), Some("Grok Bot chat"));
         let pending = list_pending(&dir).unwrap();
         assert_eq!(pending.len(), 1);
         assert!(pending[0].path.ends_with("one.json"));
@@ -362,6 +381,7 @@ mod tests {
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].text, "hello");
         assert_eq!(lines[1].in_reply_to.as_deref(), Some("w1"));
+        assert_eq!(lines[0].via.as_deref(), Some("Local window"));
         let _ = fs::remove_dir_all(&dir);
     }
 }

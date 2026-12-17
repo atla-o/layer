@@ -15,6 +15,9 @@ export class SettingsPanel {
     document.querySelector("#toggle-compute")!.addEventListener("click", () => {
       void this.flip("sharedCompute");
     });
+    document.querySelector("#toggle-mirror")!.addEventListener("click", () => {
+      void this.flip("mirrorChats");
+    });
     document.querySelector("#compute-off")!.addEventListener("click", () => {
       void this.set("sharedCompute", false);
     });
@@ -40,6 +43,7 @@ export class SettingsPanel {
     this.switchButton("#toggle-office", flags.office);
     this.switchButton("#toggle-filter", flags.filter);
     this.switchButton("#toggle-compute", flags.sharedCompute);
+    this.switchButton("#toggle-mirror", flags.mirrorChats);
     this.line("#filter-status", snapshot.services.filter);
     this.line("#compute-status", snapshot.services.sharedCompute);
     document.querySelector("#compute-running")!.textContent = snapshot.services.sharedCompute.running;
@@ -65,12 +69,26 @@ export class SettingsPanel {
       cell("Shared Compute", snapshot.services.sharedCompute.running === "Nothing" && !snapshot.features.sharedCompute
         ? "Off"
         : snapshot.services.sharedCompute.phase),
+      cell("Mirror chats", snapshot.features.mirrorChats ? "On" : "Off"),
     );
     const computeOff = document.querySelector<HTMLButtonElement>("#quiet-compute-off")!;
     computeOff.hidden = !snapshot.features.sharedCompute;
     document.querySelector(".sub")!.textContent = officeOn
       ? "Productive, clean, and earning."
       : "Office is off. Filter and compute stay on their own switches.";
+  }
+
+  private switchId(feature: keyof FeatureFlags): string {
+    switch (feature) {
+      case "office":
+        return "#toggle-office";
+      case "filter":
+        return "#toggle-filter";
+      case "sharedCompute":
+        return "#toggle-compute";
+      case "mirrorChats":
+        return "#toggle-mirror";
+    }
   }
 
   private switchButton(selector: string, on: boolean) {
@@ -84,9 +102,7 @@ export class SettingsPanel {
   }
 
   private async flip(feature: keyof FeatureFlags) {
-    const button = document.querySelector<HTMLButtonElement>(
-      feature === "office" ? "#toggle-office" : feature === "filter" ? "#toggle-filter" : "#toggle-compute",
-    )!;
+    const button = document.querySelector<HTMLButtonElement>(this.switchId(feature))!;
     const enabled = button.getAttribute("aria-checked") !== "true";
     await this.set(feature, enabled);
   }
