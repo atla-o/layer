@@ -32,6 +32,7 @@ pub struct FeaturesCfg {
     pub office: bool,
     pub filter: bool,
     pub shared_compute: bool,
+    pub mirror_chats: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -107,6 +108,7 @@ impl Default for FeaturesCfg {
             office: true,
             filter: false,
             shared_compute: false,
+            mirror_chats: false,
         }
     }
 }
@@ -382,6 +384,7 @@ pub fn feature_key(name: &str) -> Result<&'static str, String> {
         "office" => Ok("office"),
         "filter" => Ok("filter"),
         "sharedCompute" | "shared-compute" | "compute" => Ok("sharedCompute"),
+        "mirrorChats" | "mirror" | "mirror-chats" => Ok("mirrorChats"),
         other => Err(format!("Unknown feature {other}.")),
     }
 }
@@ -430,6 +433,7 @@ mod tests {
         assert!(config.features.office);
         assert!(!config.features.filter);
         assert!(!config.features.shared_compute);
+        assert!(!config.features.mirror_chats);
     }
 
     #[test]

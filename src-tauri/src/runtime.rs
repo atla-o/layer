@@ -8,7 +8,6 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::sync::Mutex;
 
 use crate::comms::{self, CommDto};
-use crate::stations::{self, StationDto, ThingDto};
 use crate::compute::{battery_discharging, LocalCompute, SpareEngine};
 use crate::config::{self, effective_agent, load_office, ollama_base, relay_url, OfficeData};
 use crate::connectors::cursor::{self, CursorConnector, RemoteAgent};
@@ -20,11 +19,13 @@ use crate::connectors::{self, Connector, DispatchOutcome, Outbound, TokenTx};
 use crate::filter;
 use crate::history;
 use crate::inbox::{self, InboxReply};
+use crate::mirror;
 use crate::model::{
     self, present_bot, safe_bot_id, Bot, BotDto, MetricDto, StoredMessage, TodoDto,
 };
 use crate::secrets::{self, echo_forced};
 use crate::services::{BackgroundService, MockService, ServiceReport, ServiceRequest};
+use crate::stations::{self, StationDto, ThingDto};
 use crate::todos;
 
 #[derive(Clone)]
@@ -150,7 +151,8 @@ pub fn start_background(app: AppHandle, state: AppState) {
     start_watcher(app.clone(), state.clone());
     start_poll(app.clone(), state.clone());
     start_compute(state.clone());
-    start_live(app, state);
+    start_live(app.clone(), state.clone());
+    start_mirror(app, state);
 }
 
 fn emit(app: &AppHandle, event: &UiEvent) {
@@ -217,7 +219,10 @@ fn snapshot(data: &mut OfficeData, services: ServicesDto) -> Result<OfficeSnapsh
         services,
         comms: comms::current_objects(),
         stations: stations::stations(&comms::current_host()),
-        things: stations::things(&comms::current_host(), &dirs::home_dir().unwrap_or_default()),
+        things: stations::things(
+            &comms::current_host(),
+            &dirs::home_dir().unwrap_or_default(),
+        ),
         stremio: crate::finder::stremio_ready(&comms::current_host()),
     })
 }
@@ -241,7 +246,10 @@ fn open_thing(app: String, target: String) -> Result<(), String> {
 }
 
 #[tauri::command]
-async fn search_shows(state: State<'_, AppState>, query: String) -> Result<Vec<crate::finder::ShowHit>, String> {
+async fn search_shows(
+    state: State<'_, AppState>,
+    query: String,
+) -> Result<Vec<crate::finder::ShowHit>, String> {
     crate::finder::search_shows(&state.client, &query).await
 }
 
@@ -472,6 +480,7 @@ async fn send_message(
         read: true,
         in_reply_to: None,
         remote_id: None,
+        via: None,
     };
     history::append(&history_path, &user)?;
     {
@@ -538,6 +547,7 @@ async fn toggle_todo(
 
 #[tauri::command]
 async fn set_feature(
+    app: AppHandle,
     state: State<'_, AppState>,
     feature: String,
     enabled: bool,
@@ -549,7 +559,7 @@ async fn set_feature(
     let key = config::feature_key(&feature)?;
     let mut root = data.config_root.clone();
     config::set_feature_flag(&mut root, key, enabled, &data.config.features)?;
-    if key != "office" {
+    if key == "filter" || key == "sharedCompute" {
         let mut service = MockService::from_flags(
             data.config.features.filter,
             data.config.features.shared_compute,
@@ -565,6 +575,7 @@ async fn set_feature(
         "office" => data.config.features.office = enabled,
         "filter" => data.config.features.filter = enabled,
         "sharedCompute" => data.config.features.shared_compute = enabled,
+        "mirrorChats" => data.config.features.mirror_chats = enabled,
         _ => {}
     }
     let filter_on = data.config.features.filter;
@@ -572,6 +583,13 @@ async fn set_feature(
     drop(data);
     if key == "sharedCompute" {
         state.compute.lock().await.set_enabled(enabled);
+    }
+    if key == "mirrorChats" {
+        let owned = state.inner().clone();
+        let handle = app.clone();
+        tauri::async_runtime::spawn(async move {
+            notify_mirror(&handle, &owned, enabled).await;
+        });
     }
     note_activity(&state).await;
     let mut services = services_of(&state).await;
@@ -864,6 +882,7 @@ async fn settle(
                 read: focused,
                 in_reply_to: Some(user_id.to_string()),
                 remote_id: None,
+                via: None,
             };
             if let Some(path) = &history_path {
                 let _ = history::append(path, &reply);
@@ -912,6 +931,7 @@ async fn settle(
                 read: true,
                 in_reply_to: Some(user_id.to_string()),
                 remote_id: None,
+                via: None,
             };
             if let Some(path) = &history_path {
                 let _ = history::append(path, &note);
@@ -1225,9 +1245,13 @@ fn start_live(app: AppHandle, state: AppState) {
             }
             let focus = state.data.lock().await.focus.clone();
             if let Some(bot_id) = focus {
-                let is_cursor = state.data.lock().await.bots.iter().any(|bot| {
-                    bot.id == bot_id && bot.connector == "cursor-agents"
-                });
+                let is_cursor = state
+                    .data
+                    .lock()
+                    .await
+                    .bots
+                    .iter()
+                    .any(|bot| bot.id == bot_id && bot.connector == "cursor-agents");
                 if is_cursor {
                     mirror_cursor_desks(&app, &state, Some(&bot_id)).await;
                 }
@@ -1270,6 +1294,272 @@ fn start_poll(app: AppHandle, state: AppState) {
             mirror_cursor_desks(&app, &state, None).await;
         }
     });
+}
+
+fn start_mirror(app: AppHandle, state: AppState) {
+    let _ = std::thread::Builder::new()
+        .name("atlas-mirror".into())
+        .spawn(move || mirror_loop(app, state));
+}
+
+fn mirror_loop(app: AppHandle, state: AppState) {
+    let listener = match std::net::TcpListener::bind((mirror::BIND, mirror::PORT)) {
+        Ok(listener) => listener,
+        Err(err) => {
+            eprintln!("[atlas-layer] mirror intake is not listening ({err})");
+            return;
+        }
+    };
+    for conn in listener.incoming() {
+        let Ok(mut stream) = conn else {
+            continue;
+        };
+        let _ = stream.set_read_timeout(Some(Duration::from_secs(3)));
+        let raw = match mirror::collect_http(&mut stream) {
+            Ok(raw) => raw,
+            Err(()) => continue,
+        };
+        let (enabled, config_dir) = {
+            let data = state.data.blocking_lock();
+            (data.config.features.mirror_chats, data.config_dir.clone())
+        };
+        let (status, stored) = if !enabled {
+            (403, None)
+        } else {
+            match mirror::ensure_token(&config_dir) {
+                Ok(token) => {
+                    let reply = mirror::read_request(true, &token, &raw);
+                    drop(token);
+                    match reply {
+                        mirror::IntakeReply::Ready(post) => {
+                            let saved = accept_mirror(&app, &state, &post);
+                            (200, Some(saved))
+                        }
+                        mirror::IntakeReply::Unauthorized => (401, None),
+                        mirror::IntakeReply::Bad | mirror::IntakeReply::Off => (400, None),
+                    }
+                }
+                Err(_) => {
+                    eprintln!("[atlas-layer] mirror intake could not read its token");
+                    (400, None)
+                }
+            }
+        };
+        use std::io::Write;
+        let _ = stream.write_all(mirror::http_response(status, stored).as_bytes());
+        drop(raw);
+    }
+}
+
+fn accept_mirror(app: &AppHandle, state: &AppState, post: &mirror::IntakePost) -> bool {
+    let (bot_id, history_path, focused) = {
+        let data = state.data.blocking_lock();
+        let Some(bot_id) = data.bots.iter().find_map(|bot| {
+            if bot.id == post.bot || bot.name.eq_ignore_ascii_case(&post.bot) {
+                Some(bot.id.clone())
+            } else {
+                None
+            }
+        }) else {
+            return false;
+        };
+        let Ok(history_path) = history::path_for(&data.paths.history, &bot_id) else {
+            return false;
+        };
+        let focused = data.focus.as_deref() == Some(bot_id.as_str());
+        (bot_id, history_path, focused)
+    };
+    let post = mirror::IntakePost {
+        bot: bot_id.clone(),
+        ..post.clone()
+    };
+    let held = {
+        let filter_on = state.data.blocking_lock().config.features.filter;
+        filter_on && filter::blocked(&post.text).is_some()
+    };
+    let text = if held {
+        filter::held_text().to_string()
+    } else {
+        post.text.clone()
+    };
+    let message = match mirror::store_post(&history_path, &post, &text, focused) {
+        Ok(Some(message)) => message,
+        Ok(None) => return false,
+        Err(err) => {
+            eprintln!("[atlas-layer] mirror intake could not store a line ({err})");
+            return false;
+        }
+    };
+    if held {
+        state.filter_holds.fetch_add(1, Ordering::Relaxed);
+    }
+    emit(
+        app,
+        &UiEvent::Message {
+            bot_id: bot_id.clone(),
+            message,
+        },
+    );
+    if !focused {
+        let mut data = state.data.blocking_lock();
+        if !data.inflight.contains(&bot_id) {
+            data.statuses.insert(bot_id.clone(), "message".into());
+            drop(data);
+            emit(
+                app,
+                &UiEvent::Status {
+                    bot_id,
+                    status: "message".into(),
+                },
+            );
+        }
+    }
+    true
+}
+
+async fn notify_mirror(app: &AppHandle, state: &AppState, enabled: bool) {
+    let token = {
+        let data = state.data.lock().await;
+        match mirror::ensure_token(&data.config_dir) {
+            Ok(token) => token,
+            Err(err) => {
+                eprintln!("[atlas-layer] mirror token was not saved ({err})");
+                return;
+            }
+        }
+    };
+    let bots = state.data.lock().await.bots.clone();
+    for bot in bots {
+        match bot.connector.as_str() {
+            "relay-webhook" => {
+                let local = if enabled {
+                    mirror::LOCAL_ON
+                } else {
+                    mirror::LOCAL_OFF
+                };
+                let app_note = app.clone();
+                let state_note = state.clone();
+                let bot_note = bot.id.clone();
+                let local_note = local.to_string();
+                let _ = tokio::task::spawn_blocking(move || {
+                    remember_local(&app_note, &state_note, &bot_note, &local_note);
+                })
+                .await;
+                let prompt = if enabled {
+                    mirror::setup_prompt(&bot.id, &token)
+                } else {
+                    mirror::stop_prompt()
+                };
+                match build_connector(state, &bot).await {
+                    Ok(connector) => {
+                        let (tx, _rx) = tokio::sync::mpsc::unbounded_channel();
+                        let outbound = Outbound {
+                            bot_id: bot.id.clone(),
+                            bot_name: bot.name.clone(),
+                            text: prompt,
+                            message_id: model::new_id(),
+                            messages: Vec::new(),
+                        };
+                        match connector.dispatch(outbound, &TokenTx::new(tx)).await {
+                            Ok(DispatchOutcome::Reply(text)) => {
+                                let text = secrets::scrub(&token, &text);
+                                if !text.trim().is_empty() {
+                                    let app_note = app.clone();
+                                    let state_note = state.clone();
+                                    let post = mirror::IntakePost {
+                                        bot: bot.id.clone(),
+                                        role: "assistant".into(),
+                                        text,
+                                        in_reply_to: None,
+                                        via: "Grok Bot chat".into(),
+                                    };
+                                    let _ = tokio::task::spawn_blocking(move || {
+                                        accept_mirror(&app_note, &state_note, &post);
+                                    })
+                                    .await;
+                                }
+                            }
+                            Ok(DispatchOutcome::Accepted) => {}
+                            Err(_) => {
+                                let app_note = app.clone();
+                                let state_note = state.clone();
+                                let bot_note = bot.id.clone();
+                                let _ = tokio::task::spawn_blocking(move || {
+                                    remember_local(
+                                        &app_note,
+                                        &state_note,
+                                        &bot_note,
+                                        "The relay did not accept the mirror note. The switch is still saved.",
+                                    );
+                                })
+                                .await;
+                            }
+                        }
+                    }
+                    Err(_) => {
+                        let app_note = app.clone();
+                        let state_note = state.clone();
+                        let bot_note = bot.id.clone();
+                        let _ = tokio::task::spawn_blocking(move || {
+                            remember_local(
+                                &app_note,
+                                &state_note,
+                                &bot_note,
+                                "This desk has no relay URL, so the mirror note stayed on this machine.",
+                            );
+                        })
+                        .await;
+                    }
+                }
+            }
+            "cursor-agents" | "local-window" => {
+                let local = if enabled {
+                    mirror::NATIVE_ON
+                } else {
+                    mirror::NATIVE_OFF
+                };
+                let app_note = app.clone();
+                let state_note = state.clone();
+                let bot_note = bot.id.clone();
+                let local_note = local.to_string();
+                let _ = tokio::task::spawn_blocking(move || {
+                    remember_local(&app_note, &state_note, &bot_note, &local_note);
+                })
+                .await;
+            }
+            _ => {}
+        }
+    }
+}
+
+fn remember_local(app: &AppHandle, state: &AppState, bot_id: &str, text: &str) {
+    let history_path = {
+        let data = state.data.blocking_lock();
+        history::path_for(&data.paths.history, bot_id).ok()
+    };
+    let Some(history_path) = history_path else {
+        return;
+    };
+    let message = StoredMessage {
+        id: model::new_id(),
+        role: "system".into(),
+        text: text.to_string(),
+        ts: model::now_iso(),
+        read: true,
+        in_reply_to: None,
+        remote_id: None,
+        via: None,
+    };
+    if history::append(&history_path, &message).is_err() {
+        return;
+    }
+    emit(
+        app,
+        &UiEvent::Message {
+            bot_id: bot_id.to_string(),
+            message,
+        },
+    );
 }
 
 fn start_watcher(app: AppHandle, state: AppState) {
@@ -1494,6 +1784,7 @@ fn deliver(app: &AppHandle, state: &AppState, reply: &InboxReply, source: &str) 
         read: focused,
         in_reply_to: reply.in_reply_to.clone(),
         remote_id: None,
+        via: None,
     };
     let stored = match history::append_unique(&history_path, &message) {
         Ok(stored) => stored,

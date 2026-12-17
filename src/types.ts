@@ -34,6 +34,7 @@ export type ChatMessage = {
   ts: string;
   read?: boolean;
   inReplyTo?: string | null;
+  via?: string | null;
 };
 
 export type Bill = {
@@ -72,6 +73,7 @@ export type FeatureFlags = {
   office: boolean;
   filter: boolean;
   sharedCompute: boolean;
+  mirrorChats: boolean;
 };
 
 export type ServiceReport = {

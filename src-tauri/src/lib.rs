@@ -11,6 +11,7 @@ pub mod filter;
 pub mod finder;
 pub mod history;
 pub mod inbox;
+pub mod mirror;
 pub mod model;
 pub mod secrets;
 pub mod services;

@@ -306,6 +306,14 @@ button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-
   font-size: 13px;
 }
 
+.bubble .via {
+  display: block;
+  margin-top: 4px;
+  color: var(--ink-soft);
+  font-family: "DejaVu Sans Mono", "Liberation Mono", ui-monospace, monospace;
+  font-size: 10px;
+}
+
 .bubble time {
   display: block;
   margin-top: 4px;

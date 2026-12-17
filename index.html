@@ -78,7 +78,7 @@
           <div>
             <p class="kicker">Creation</p>
             <h2 id="settings-title">Settings</h2>
-            <p id="settings-lede">One Atlas Layer app. The room, the filter, and shared compute each have a switch.</p>
+            <p id="settings-lede">One Atlas Layer app. The room, the filter, shared compute, and mirror chats each have a switch.</p>
           </div>
           <button type="button" id="settings-close">Close</button>
         </header>
@@ -110,6 +110,14 @@
           </dl>
           <p id="compute-status" class="status-line"></p>
           <button type="button" id="compute-off">Turn off</button>
+        </section>
+        <section class="feature" aria-labelledby="feature-mirror">
+          <div class="feature-head">
+            <h3 id="feature-mirror">Mirror chats</h3>
+            <button type="button" class="switch" id="toggle-mirror" role="switch" aria-checked="false">Off</button>
+          </div>
+          <p>When this is on, relay desks are asked to copy each exchange to this machine. Cursor agents and the local window are read directly. The office inbox keeps working either way. The intake token stays in the config directory.</p>
+          <p id="mirror-status" class="status-line">Posts go to http://127.0.0.1:47332/inbox on this computer only.</p>
         </section>
       </form>
     </dialog>
