@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <path fill="#f4f6f8" fill-rule="evenodd" d="M82 62h92c26 0 40 12 52 48l14 48c7 24-4 40-22 40-14 0-22-8-34-24-6-8-12-10-22-10h-56c-10 0-16 2-22 10-12 16-20 24-34 24-18 0-29-16-22-40l14-48c12-36 26-48 52-48z
+  M92 96h-14v14H64v14h14v14h14v-14h14v-14H92z"/>
+  <circle cx="170" cy="100" r="9" fill="#2e3640"/>
+  <circle cx="194" cy="124" r="9" fill="#2e3640"/>
+  <circle cx="146" cy="124" r="9" fill="#2e3640" opacity="0"/>
+  <path fill="#2e3640" d="M92 96h-14v14H64v14h14v14h14v-14h14v-14H92z" opacity="0"/>
+</svg>
